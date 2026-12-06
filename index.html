@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var c = localStorage.getItem('pfj-color-scheme');
+        if (c === 'light' || c === 'dark') {
+          document.querySelector('meta[name="color-scheme"]').content = c;
+        }
+      } catch (e) {}
+    </script>
+    <title>PropFirm Journal — 資管交易日誌</title>
+    <meta name="description" content="Clean, fast, local-first Prop Firm Trading Journal with EOD/Trailing Drawdown, Consistency %, Payout Progress, and CSV auto-import." />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
