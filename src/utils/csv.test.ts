@@ -82,6 +82,9 @@ test('only explicit gross deducts a fee, net wins, ambiguous fees are reported',
   assert.equal(row('Gross PnL,Commission', '100,5').trades[0].pnl, 95);
   assert.equal(row('Net PnL,Commission', '100,5').trades[0].pnl, 100);
   assert.equal(row('Gross PnL,Net PnL,Commission', '150,100,5').trades[0].pnl, 100);
+  assert.deepEqual([row('Gross PnL,Commission', '100,').trades[0].pnl, row('Gross PnL,Commission', '100,').trades[0].fees], [100, 0]);
+  assert.deepEqual([row('Net PnL,Commission', '100,   ').trades[0].pnl, row('Net PnL,Commission', '100,   ').trades[0].fees], [100, 0]);
+  assert.deepEqual([row('PnL,Commission', '100,').trades[0].pnl, row('PnL,Commission', '100,').trades[0].fees], [100, 0]);
   for (const r of [row('PnL,Commission', '100,5'), row('Net PnL,Fees,Commission', '100,2,3'),
     row('Gross PnL,Fees', '100,bad'), row('UnrealizedPnL', '100')]) {
     assert.equal(r.trades.length, 0);

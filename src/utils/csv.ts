@@ -139,7 +139,8 @@ export function parseBrokerCsv(raw: string, existing: CsvTrade[] = []): CsvParse
     if (!cells[symbol] || cells[symbol].toUpperCase() === 'TOTAL') return 'missingSymbol';
     if (multipleFees) return 'ambiguousFees';
     const value = amount(cells[pnlColumn]);
-    const commission = fee < 0 ? 0 : amount(cells[fee]);
+    const rawFee = fee < 0 ? '' : (cells[fee] ?? '').trim();
+    const commission = rawFee === '' ? 0 : amount(rawFee);
     if (value === null || commission === null) return 'invalidAmount';
     const fees = Math.abs(commission);
     if (pnlColumn === plain && fees > 0) return 'ambiguousFees';
