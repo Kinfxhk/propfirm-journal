@@ -8,10 +8,15 @@ import { QuickEntry } from './components/QuickEntry';
 import { RiskDashboard } from './components/RiskDashboard';
 import { TradeTable } from './components/TradeTable';
 import type { Account, JournalState, Lang, ThemeMode, Trade } from './types';
+import { t } from './i18n';
+import { downloadBackup, downloadJson } from './utils/download';
+import { localDateTime } from './utils/dates';
 import { computeMetrics } from './utils/metrics';
 import {
   createSampleTrades,
   getInitialState,
+  freshState,
+  withoutTrade,
   saveState,
   uid,
 } from './utils/storage';
@@ -40,9 +45,87 @@ function readInitialLang(): Lang {
 }
 
 export function App() {
-  const [state, setState] = useState<JournalState>(() => getInitialState());
-  const [lang, setLang] = useState<Lang>(() => readInitialLang());
-  const [theme, setTheme] = useState<ThemeMode>(() => readInitialTheme());
+  const [load, setLoad] = useState(() => getInitialState());
+  const [lang, setLang] = useState<Lang>(readInitialLang);
+  const [resetFailed, setResetFailed] = useState(false);
+  const toggleLang = () => {
+    const next = lang === 'zh' ? 'en' : 'zh';
+    setLang(next);
+    try {
+      localStorage.setItem(LANG_KEY, next);
+    } catch {
+      // Preferences remain available in memory.
+    }
+  };
+  useEffect(() => {
+    document.documentElement.lang = lang === 'zh' ? 'zh-Hant' : 'en';
+  }, [lang]);
+
+  if ('state' in load) {
+    return <Journal initial={load.state} lang={lang} onToggleLang={toggleLang} />;
+  }
+
+  const reset = () => {
+    if (!window.confirm(t(lang, 'confirmReset'))) return;
+    const state = freshState();
+    if (saveState(state)) setLoad({ status: 'empty', state });
+    else setResetFailed(true);
+  };
+
+  return (
+    <main className="app-main">
+      <h1>{t(lang, 'appTitle')}</h1>
+      <section className="card recovery">
+        <p role="alert">{t(lang, load.status)}</p>
+        {resetFailed && <p role="alert">{t(lang, 'resetFailed')}</p>}
+        <div className="action-row">
+          {'raw' in load && (
+            <button className="btn btn-primary" onClick={() => downloadJson(load.raw, 'journal-raw')}>
+              {t(lang, 'downloadRaw')}
+            </button>
+          )}
+          <button className="btn btn-secondary" onClick={() => {
+            setResetFailed(false);
+            setLoad(getInitialState());
+          }}>{t(lang, 'retry')}</button>
+          <button className="btn btn-danger" onClick={reset}>{t(lang, 'reset')}</button>
+          <button className="btn btn-ghost" onClick={toggleLang}>{lang === 'zh' ? 'EN' : '繁'}</button>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+interface JournalProps {
+  initial: JournalState;
+  lang: Lang;
+  onToggleLang: () => void;
+}
+
+function Journal({ initial, lang, onToggleLang }: JournalProps) {
+  const [state, setJournal] = useState(initial);
+  const [unsaved, setUnsaved] = useState(false);
+  const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
+  const [today, setToday] = useState(() => localDateTime().date);
+  useEffect(() => {
+    const timer = window.setInterval(() => setToday(localDateTime().date), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Persist user edits only. Keep edits in memory on quota or access errors.
+  const update = (change: (previous: JournalState) => JournalState) => {
+    const next = change(state);
+    setJournal(next);
+    setUnsaved(!saveState(next));
+  };
+
+  // A failed replacement must leave even unsaved edits intact.
+  const restore = (next: JournalState) => {
+    if (!saveState(next)) return false;
+    setJournal(next);
+    setUnsaved(false);
+    return true;
+  };
 
   const [acctModal, setAcctModal] = useState<{ open: boolean; mode: 'create' | 'edit' }>({
     open: false,
@@ -50,21 +133,6 @@ export function App() {
   });
   const [csvOpen, setCsvOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
-
-  // Persist state
-  useEffect(() => {
-    saveState(state);
-  }, [state]);
-
-  // Sync language
-  useEffect(() => {
-    document.documentElement.lang = lang === 'zh' ? 'zh-Hant' : 'en';
-    try {
-      localStorage.setItem(LANG_KEY, lang);
-    } catch {
-      // ignore
-    }
-  }, [lang]);
 
   // Sync color-scheme meta & localStorage
   useEffect(() => {
@@ -99,13 +167,13 @@ export function App() {
   );
 
   const metrics = useMemo(
-    () => computeMetrics(activeAccount, accountTrades),
-    [activeAccount, accountTrades]
+    () => computeMetrics(activeAccount, accountTrades, today),
+    [activeAccount, accountTrades, today]
   );
 
   const handleAddTrade = (tradeData: Omit<Trade, 'id'>) => {
     const newTrade: Trade = { ...tradeData, id: uid('tr') };
-    setState((prev) => ({
+    update((prev) => ({
       ...prev,
       trades: [newTrade, ...prev.trades],
     }));
@@ -113,21 +181,21 @@ export function App() {
 
   const handleImportTrades = (items: Omit<Trade, 'id'>[]) => {
     const created: Trade[] = items.map((item) => ({ ...item, id: uid('tr') }));
-    setState((prev) => ({
+    update((prev) => ({
       ...prev,
       trades: [...created, ...prev.trades],
     }));
   };
 
   const handleDeleteTrade = (id: string) => {
-    setState((prev) => ({
+    update((prev) => ({
       ...prev,
-      trades: prev.trades.filter((tr) => tr.id !== id),
+      trades: withoutTrade(prev.trades, activeAccount.id, id),
     }));
   };
 
   const handleClearAccountTrades = () => {
-    setState((prev) => ({
+    update((prev) => ({
       ...prev,
       trades: prev.trades.filter((tr) => tr.accountId !== activeAccount.id),
     }));
@@ -135,14 +203,14 @@ export function App() {
 
   const handleLoadSample = () => {
     const samples = createSampleTrades(activeAccount.id);
-    setState((prev) => ({
+    update((prev) => ({
       ...prev,
       trades: [...samples, ...prev.trades],
     }));
   };
 
   const handleSaveAccount = (acct: Account) => {
-    setState((prev) => {
+    update((prev) => {
       const exists = prev.accounts.some((a) => a.id === acct.id);
       const nextAccounts = exists
         ? prev.accounts.map((a) => (a.id === acct.id ? acct : a))
@@ -156,7 +224,7 @@ export function App() {
   };
 
   const handleDeleteAccount = (id: string) => {
-    setState((prev) => {
+    update((prev) => {
       const remaining = prev.accounts.filter((a) => a.id !== id);
       if (remaining.length === 0) return prev;
       return {
@@ -173,12 +241,12 @@ export function App() {
     <div className="app-shell">
       <Header
         lang={lang}
-        onToggleLang={() => setLang((l) => (l === 'zh' ? 'en' : 'zh'))}
+        onToggleLang={onToggleLang}
         theme={theme}
         onCycleTheme={cycleTheme}
         accounts={state.accounts}
         activeAccountId={activeAccount.id}
-        onSelectAccount={(id) => setState((prev) => ({ ...prev, activeAccountId: id }))}
+        onSelectAccount={(id) => update((prev) => ({ ...prev, activeAccountId: id }))}
         onNewAccount={() => setAcctModal({ open: true, mode: 'create' })}
         onEditAccount={() => setAcctModal({ open: true, mode: 'edit' })}
         onOpenCsv={() => setCsvOpen(true)}
@@ -186,8 +254,22 @@ export function App() {
       />
 
       <main className="app-main">
+        {unsaved && (
+          <section className="card recovery">
+            <p role="alert">{t(lang, 'unsaved')}</p>
+            <div className="action-row">
+              <button className="btn btn-primary" onClick={() => downloadBackup(state)}>
+                {t(lang, 'exportJson')}
+              </button>
+              <button className="btn btn-secondary" onClick={() => setUnsaved(!saveState(state))}>
+                {t(lang, 'retry')}
+              </button>
+            </div>
+          </section>
+        )}
         <RiskDashboard lang={lang} account={activeAccount} metrics={metrics} />
         <QuickEntry
+          today={today}
           lang={lang}
           accountId={activeAccount.id}
           onAddTrade={handleAddTrade}
@@ -215,32 +297,30 @@ export function App() {
         </span>
       </footer>
 
-      <AccountModal
+      {acctModal.open && <AccountModal
         lang={lang}
-        open={acctModal.open}
         mode={acctModal.mode}
         account={acctModal.mode === 'edit' ? activeAccount : null}
         canDelete={state.accounts.length > 1}
         onClose={() => setAcctModal((prev) => ({ ...prev, open: false }))}
         onSave={handleSaveAccount}
         onDelete={handleDeleteAccount}
-      />
+      />}
 
-      <CsvImportModal
+      {csvOpen && <CsvImportModal
         lang={lang}
-        open={csvOpen}
+        existing={accountTrades}
         accountId={activeAccount.id}
         onClose={() => setCsvOpen(false)}
         onImport={handleImportTrades}
-      />
+      />}
 
-      <BackupModal
+      {backupOpen && <BackupModal
         lang={lang}
-        open={backupOpen}
         state={state}
         onClose={() => setBackupOpen(false)}
-        onRestore={(next) => setState(next)}
-      />
+        onRestore={restore}
+      />}
     </div>
   );
 }

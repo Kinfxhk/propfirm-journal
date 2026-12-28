@@ -1,4 +1,5 @@
-import type { Account, Trade } from '../types';
+import type { Account, Trade } from '../types.ts';
+import { compareTrades, localDateTime } from './dates.ts';
 
 export interface EquityPoint {
   index: number;
@@ -18,6 +19,8 @@ export interface RiskMetrics {
   distanceToDrawdown: number;
   ddBufferPct: number; // 100% = full buffer, 0% = breached
   ddBreached: boolean;
+  historicalBreach: boolean;
+  projectedFloor: number | null;
   // Consistency
   largestWinningDay: number;
   largestWinningDayDate: string;
@@ -44,16 +47,12 @@ export interface RiskMetrics {
   equityCurve: EquityPoint[];
 }
 
-export function computeMetrics(account: Account, trades: Trade[]): RiskMetrics {
-  const sorted = [...trades].sort((a, b) => {
-    const dc = a.date.localeCompare(b.date);
-    if (dc !== 0) return dc;
-    return (a.time || '').localeCompare(b.time || '');
-  });
-
+export function computeMetrics(account: Account, trades: Trade[], today = localDateTime().date): RiskMetrics {
+  const sorted = [...trades].sort(compareTrades);
   const dailyPnl: Record<string, { pnl: number; count: number }> = {};
   let running = account.startBalance;
-  let intradayPeak = account.startBalance;
+  let peak = account.startBalance;
+  let historicalBreach = false;
   let wins = 0;
   let losses = 0;
   let breakeven = 0;
@@ -72,18 +71,14 @@ export function computeMetrics(account: Account, trades: Trade[]): RiskMetrics {
     },
   ];
 
-  // For EOD drawdown, we track end-of-day peaks
-  let eodPeak = account.startBalance;
-  let currentDay = sorted[0]?.date || '';
-
+  const floorAt = (high: number) => Math.min(lockCap, high - account.ddLimit);
   sorted.forEach((tr, idx) => {
-    if (tr.date !== currentDay) {
-      if (running > eodPeak) eodPeak = running;
-      currentDay = tr.date;
-    }
-
     running += tr.pnl;
-    if (running > intradayPeak) intradayPeak = running;
+    // Raise the EOD floor on the final recorded trade of a completed local day.
+    const closed = tr.date < today && tr.date !== sorted[idx + 1]?.date;
+    if (account.ddType === 'Trailing' || closed) peak = Math.max(peak, running);
+    const floor = floorAt(peak);
+    if (running <= floor) historicalBreach = true;
 
     if (!dailyPnl[tr.date]) dailyPnl[tr.date] = { pnl: 0, count: 0 };
     dailyPnl[tr.date].pnl += tr.pnl;
@@ -99,29 +94,18 @@ export function computeMetrics(account: Account, trades: Trade[]): RiskMetrics {
       breakeven++;
     }
 
-    const activePeakForPoint =
-      account.ddType === 'Trailing' ? intradayPeak : Math.max(eodPeak, account.startBalance);
-    const rawFloor = activePeakForPoint - account.ddLimit;
-    const cappedFloor =
-      account.lockOffset != null && activePeakForPoint - account.ddLimit > lockCap
-        ? lockCap
-        : rawFloor;
-
     equityCurve.push({
       index: idx + 1,
       label: `${tr.date} ${tr.symbol}`,
       balance: running,
       pnl: tr.pnl,
-      floor: cappedFloor,
+      floor,
     });
   });
 
-  // Final EOD peak update after last day closes
-  if (running > eodPeak) eodPeak = running;
-
-  const effectivePeak = account.ddType === 'Trailing' ? intradayPeak : eodPeak;
-  const rawFloor = effectivePeak - account.ddLimit;
-  const ddFloor = rawFloor > lockCap ? lockCap : rawFloor;
+  const ddFloor = equityCurve.at(-1)!.floor;
+  const projectedFloor = account.ddType === 'EOD' && sorted.at(-1)?.date === today
+    ? floorAt(Math.max(peak, running)) : null;
   const distanceToDrawdown = running - ddFloor;
   const ddBufferPct =
     account.ddLimit > 0
@@ -141,9 +125,9 @@ export function computeMetrics(account: Account, trades: Trade[]): RiskMetrics {
     }
   }
   const consistencyPct =
-    netPnl > 0 && largestWinningDay > 0 ? Math.min(100, (largestWinningDay / netPnl) * 100) : 0;
+    netPnl > 0 && largestWinningDay > 0 ? (largestWinningDay / netPnl) * 100 : 0;
   const consistencyPass =
-    account.consThr <= 0 || netPnl <= 0 || consistencyPct <= account.consThr;
+    account.consThr > 0 && netPnl > 0 && consistencyPct <= account.consThr;
 
   // Payout threshold progress
   const payoutTarget = account.payoutThreshold > 0 ? account.payoutThreshold : account.target;
@@ -163,7 +147,9 @@ export function computeMetrics(account: Account, trades: Trade[]): RiskMetrics {
     currentBalance: running,
     netPnl,
     totalTrades: sorted.length,
-    peakBalance: effectivePeak,
+    peakBalance: peak,
+    historicalBreach,
+    projectedFloor,
     ddFloor,
     distanceToDrawdown,
     ddBufferPct,

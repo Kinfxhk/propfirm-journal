@@ -1,10 +1,11 @@
-import { PROP_FIRM_PRESETS } from '../data/presets';
-import type { Account, JournalState, LegacyPfdJournal, Trade, TradeSide } from '../types';
+import { localDateTime, parseTimestamp, validDate, validTime } from './dates.ts';
+import { PROP_FIRM_PRESETS } from '../data/presets.ts';
+import type { Account, JournalState, Trade, TradeSide } from '../types.ts';
 
 const STORAGE_KEY = 'pfj-journal-v2';
 
 export function uid(prefix = 'id'): string {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
 }
 
 export function createAccountFromPreset(presetId: string, customName?: string): Account {
@@ -26,39 +27,38 @@ export function createAccountFromPreset(presetId: string, customName?: string): 
   };
 }
 
-export function getInitialState(): JournalState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as JournalState;
-      if (parsed && parsed.version === 2 && Array.isArray(parsed.accounts) && parsed.accounts.length > 0) {
-        return {
-          version: 2,
-          activeAccountId: parsed.activeAccountId || parsed.accounts[0].id,
-          accounts: parsed.accounts,
-          trades: Array.isArray(parsed.trades) ? parsed.trades : [],
-        };
-      }
-    }
-  } catch {
-    // ignore corrupt storage
-  }
-
-  const defaultAcct = createAccountFromPreset('tradeify-50k');
-  return {
-    version: 2,
-    activeAccountId: defaultAcct.id,
-    accounts: [defaultAcct],
-    trades: [],
-  };
+export function freshState(): JournalState {
+  const account = createAccountFromPreset('tradeify-50k');
+  return { version: 2, activeAccountId: account.id, accounts: [account], trades: [] };
 }
 
-export function saveState(state: JournalState): void {
+type Backup =
+  | { status: 'ok'; state: JournalState; format: 'v2' | 'v1' | 'legacy' }
+  | { status: 'corrupt' | 'unsupported_version'; raw: string };
+
+export type LoadResult = Backup | { status: 'empty'; state: JournalState } | { status: 'storage_error' };
+
+export function getInitialState(storage?: Pick<Storage, 'getItem'>): LoadResult {
+  let raw;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    raw = (storage ?? localStorage).getItem(STORAGE_KEY);
   } catch {
-    // ignore quota error
+    return { status: 'storage_error' };
   }
+  return raw === null ? { status: 'empty', state: freshState() } : parseBackup(raw);
+}
+
+export function saveState(state: JournalState, storage?: Pick<Storage, 'setItem'>): boolean {
+  try {
+    (storage ?? localStorage).setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function withoutTrade(trades: Trade[], accountId: string, id: string) {
+  return trades.filter(tr => tr.accountId !== accountId || tr.id !== id);
 }
 
 export function createSampleTrades(accountId: string): Trade[] {
@@ -66,7 +66,7 @@ export function createSampleTrades(accountId: string): Trade[] {
   const dayOffset = (d: number) => {
     const dt = new Date(today);
     dt.setDate(dt.getDate() - d);
-    return dt.toISOString().slice(0, 10);
+    return localDateTime(dt).date;
   };
 
   return [
@@ -81,87 +81,120 @@ export function createSampleTrades(accountId: string): Trade[] {
   ];
 }
 
-function normalizeLegacySide(s: string | undefined): TradeSide {
-  if (!s) return '';
-  const v = s.toLowerCase();
-  if (v === 'long' || v === 'buy' || v === 'b') return 'Long';
-  if (v === 'short' || v === 'sell' || v === 's') return 'Short';
-  return '';
+const record = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v);
+const text = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
+const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const nonNegative = (v: unknown) => number(v) && v >= 0;
+
+function validAccount(a: unknown): a is Account {
+  return record(a) && text(a.id) && text(a.name) && text(a.firmId) && text(a.planId) &&
+    (a.stage === 'eval' || a.stage === 'funded') && (a.ddType === 'EOD' || a.ddType === 'Trailing') &&
+    number(a.startBalance) && a.startBalance > 0 && number(a.ddLimit) && a.ddLimit > 0 &&
+    nonNegative(a.target) && nonNegative(a.payoutThreshold) && number(a.lockOffset) &&
+    number(a.consThr) && a.consThr >= 0 && a.consThr <= 100 &&
+    text(a.createdAt) && validDate(a.createdAt.slice(0, 10)) && !!parseTimestamp(a.createdAt);
 }
 
-export function importBackupJson(rawText: string): JournalState | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    return null;
+function validTrade(tr: unknown): tr is Trade {
+  return record(tr) && text(tr.id) && text(tr.accountId) && text(tr.symbol) &&
+    validDate(tr.date) && (tr.time === undefined || validTime(tr.time)) &&
+    number(tr.qty) && tr.qty > 0 && number(tr.pnl) && number(tr.fees) &&
+    typeof tr.notes === 'string' && (tr.side === '' || tr.side === 'Long' || tr.side === 'Short') &&
+    (tr.source === undefined || (text(tr.source) &&
+      ['manual', 'tradovate', 'projectx', 'rithm', 'vest', 'csv', 'legacy'].includes(tr.source)));
+}
+
+function validJournal(data: unknown): data is JournalState {
+  if (!record(data) || data.version !== 2 || !Array.isArray(data.accounts) ||
+      !Array.isArray(data.trades) || !text(data.activeAccountId)) return false;
+  const accounts = new Set<string>();
+  for (const account of data.accounts) {
+    if (!validAccount(account) || accounts.has(account.id)) return false;
+    accounts.add(account.id);
   }
-
-  if (!parsed || typeof parsed !== 'object') return null;
-  const obj = parsed as Record<string, unknown>;
-
-  // Native v2 format
-  if (obj.version === 2 && Array.isArray(obj.accounts) && Array.isArray(obj.trades)) {
-    const accounts = obj.accounts as Account[];
-    if (accounts.length === 0) return null;
-    return {
-      version: 2,
-      activeAccountId: (typeof obj.activeAccountId === 'string' && obj.activeAccountId) || accounts[0].id,
-      accounts,
-      trades: obj.trades as Trade[],
-    };
+  if (!accounts.has(data.activeAccountId)) return false;
+  const trades = new Set<string>();
+  for (const trade of data.trades) {
+    if (!validTrade(trade) || !accounts.has(trade.accountId) || trades.has(trade.id)) return false;
+    trades.add(trade.id);
   }
+  return true;
+}
 
-  // Legacy pfd-journal-v1 format
-  if (obj.version === 1 || Array.isArray(obj.accounts) || Array.isArray(obj.trades)) {
-    const legacy = obj as unknown as LegacyPfdJournal;
-    const rawAccounts = Array.isArray(legacy.accounts) ? legacy.accounts : [];
-    const rawTrades = Array.isArray(legacy.trades) ? legacy.trades : [];
-
-    const mappedAccounts: Account[] = rawAccounts.map((a, idx) => ({
-      id: a.id || uid(`legacy_acct_${idx}`),
-      name: a.name || a.short || `Imported Account ${idx + 1}`,
-      firmId: a.firmId || 'custom',
-      planId: a.planId || 'custom',
-      stage: a.stage === 'funded' ? 'funded' : 'eval',
-      startBalance: Number(a.start) || 50000,
-      target: Number(a.target) || 3000,
-      ddType: String(a.ddType || '').toLowerCase().includes('trail') ? 'Trailing' : 'EOD',
-      ddLimit: Number(a.ddLimit) || 2000,
-      consThr: Number(a.consThr) || 0,
-      payoutThreshold: Number(a.threshold) || Number(a.payout?.threshold) || Number(a.target) || 3000,
-      lockOffset: Number(a.lock) || 0,
-      createdAt: new Date().toISOString(),
-    }));
-
-    if (mappedAccounts.length === 0) {
-      mappedAccounts.push(createAccountFromPreset('custom', 'Imported pfd-journal-v1'));
-    }
-
-    const validAccountIds = new Set(mappedAccounts.map((a) => a.id));
-    const fallbackAcctId = mappedAccounts[0].id;
-
-    const mappedTrades: Trade[] = rawTrades.map((tr, idx) => ({
-      id: tr.id || uid(`legacy_tr_${idx}`),
-      accountId: tr.acct && validAccountIds.has(tr.acct) ? tr.acct : fallbackAcctId,
-      date: tr.date || new Date().toISOString().slice(0, 10),
-      time: tr.time || undefined,
-      symbol: (tr.symbol || tr.contract || 'MNQ').toUpperCase(),
-      side: normalizeLegacySide(tr.side),
-      qty: Number(tr.qty) || 1,
-      pnl: Number(tr.pnl) || 0,
-      fees: Number(tr.fees ?? tr.fee) || 0,
-      notes: tr.notes || tr.note || (Array.isArray(tr.tags) ? tr.tags.join(', ') : ''),
-      source: 'legacy',
-    }));
-
-    return {
-      version: 2,
-      activeAccountId: mappedAccounts[0].id,
-      accounts: mappedAccounts,
-      trades: mappedTrades,
-    };
-  }
-
+function legacySide(side: unknown): TradeSide | null {
+  if (side === undefined || side === '') return '';
+  if (!text(side)) return null;
+  if (/^(long|buy|b)$/i.test(side)) return 'Long';
+  if (/^(short|sell|s)$/i.test(side)) return 'Short';
   return null;
+}
+
+// Require legacy field names even when version is absent. Validate the complete
+// converted journal again before exposing it to either storage or the preview.
+function migrateLegacy(data: Record<string, unknown>): JournalState | null {
+  if (!Array.isArray(data.accounts) || !data.accounts.length || !Array.isArray(data.trades)) return null;
+  const accounts: Account[] = [];
+  for (const a of data.accounts) {
+    if (!record(a) || !text(a.id) || !number(a.start) || 'startBalance' in a) return null;
+    if (['target', 'ddLimit', 'consThr', 'threshold', 'lock'].some(key => key in a && !number(a[key]))) return null;
+    if (a.ddType !== undefined && (!text(a.ddType) || !/^(eod|trailing)$/i.test(a.ddType))) return null;
+    if (a.stage !== undefined && a.stage !== 'eval' && a.stage !== 'funded') return null;
+    if (a.payout != null && !record(a.payout)) return null;
+    if (a.payout && 'threshold' in a.payout && !number(a.payout.threshold)) return null;
+    const account = {
+      id: a.id, name: a.name ?? a.short ?? a.id, firmId: a.firmId ?? 'custom',
+      planId: a.planId ?? 'custom', stage: a.stage ?? 'eval', startBalance: a.start,
+      target: a.target ?? 3000, ddType: a.ddType?.toLowerCase() === 'trailing' ? 'Trailing' : 'EOD',
+      ddLimit: a.ddLimit ?? 2000, consThr: a.consThr ?? 0, lockOffset: a.lock ?? 0,
+      payoutThreshold: a.threshold ?? a.payout?.threshold ?? a.target ?? 3000,
+      createdAt: new Date().toISOString(),
+    };
+    if (!validAccount(account)) return null;
+    accounts.push(account);
+  }
+  const trades: Trade[] = [];
+  for (const tr of data.trades) {
+    if (!record(tr) || !text(tr.acct) || 'accountId' in tr) return null;
+    if (['qty', 'fees', 'fee'].some(key => key in tr && !number(tr[key]))) return null;
+    if ('id' in tr && !text(tr.id)) return null;
+    if ('time' in tr && tr.time !== '' && !validTime(tr.time)) return null;
+    const symbol = tr.symbol ?? tr.contract;
+    const side = legacySide(tr.side);
+    if (!text(symbol) || side === null || !validDate(tr.date) || !number(tr.pnl) ||
+        (tr.tags !== undefined && (!Array.isArray(tr.tags) || !tr.tags.every(text)))) return null;
+    const trade = {
+      id: tr.id ?? uid('legacy_tr'), accountId: tr.acct, date: tr.date,
+      ...(tr.time ? { time: tr.time } : {}), symbol: symbol.toUpperCase(), side,
+      qty: tr.qty ?? 1, pnl: tr.pnl, fees: tr.fees ?? tr.fee ?? 0,
+      notes: tr.notes ?? tr.note ?? tr.tags?.join(', ') ?? '', source: 'legacy',
+    };
+    if (!validTrade(trade)) return null;
+    trades.push(trade);
+  }
+  const activeAccountId = data.activeAccountId === undefined ? accounts[0].id : data.activeAccountId;
+  const state = { version: 2, activeAccountId, accounts, trades };
+  return validJournal(state) ? state : null;
+}
+
+export function parseBackup(raw: string): Backup {
+  const corrupt = { status: 'corrupt', raw } as const;
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return corrupt;
+  }
+  if (!record(data)) return corrupt;
+  if (data.version === 2) {
+    return validJournal(data) ? { status: 'ok', state: data, format: 'v2' } : corrupt;
+  }
+  if ('version' in data && data.version !== 1) return { status: 'unsupported_version', raw };
+  const state = migrateLegacy(data);
+  return state ? { status: 'ok', state, format: data.version === 1 ? 'v1' : 'legacy' } : corrupt;
+}
+
+export function importBackupJson(raw: string): JournalState | null {
+  const result = parseBackup(raw);
+  return result.status === 'ok' ? result.state : null;
 }

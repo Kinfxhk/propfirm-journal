@@ -176,6 +176,7 @@ body {
 }
 
 .app-main {
+  container: journal / inline-size;
   flex: 1;
   width: 100%;
   max-width: 1240px;
@@ -548,6 +549,7 @@ button:focus-visible {
 
 .chart-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -580,7 +582,7 @@ button:focus-visible {
 
 .cal-weekdays {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px;
   text-align: center;
   font-size: 11px;
@@ -589,7 +591,7 @@ button:focus-visible {
 
 .cal-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px;
 }
 
@@ -597,7 +599,8 @@ button:focus-visible {
   aspect-ratio: 1 / 0.88;
   border-radius: 4px;
   border: 1px solid var(--border);
-  padding: 3px 4px;
+  padding: 3px 1px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -627,7 +630,8 @@ button:focus-visible {
 }
 
 .cal-pnl {
-  font-size: 10px;
+  font-size: 9px;
+  overflow-wrap: anywhere;
   font-weight: 700;
   text-align: right;
   line-height: 1;
@@ -1070,7 +1074,7 @@ dialog::backdrop {
 }
 
 /* Responsive Breakpoints */
-@media (max-width: 1024px) {
+@container journal (max-width: 984px) {
   .risk-grid,
   .charts-grid {
     grid-template-columns: 1fr;
@@ -1103,7 +1107,7 @@ dialog::backdrop {
   }
 
   .quick-entry-form {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .field-notes,
@@ -1116,7 +1120,7 @@ dialog::backdrop {
   }
 
   .form-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .span-2 {
@@ -1126,4 +1130,61 @@ dialog::backdrop {
   .search-box input {
     width: 140px;
   }
+}
+
+/* Keep recovery actions and import diagnostics readable at narrow widths. */
+.header-controls, .account-switcher, .action-group {
+  max-width: 100%;
+}
+
+.account-switcher select {
+  min-width: 0;
+  max-width: 22rem;
+  flex: 1;
+}
+
+.account-switcher .icon-btn {
+  flex-shrink: 0;
+}
+
+.action-row, .action-group, .modal-actions, .csv-status, .metric-head, .metric-foot {
+  flex-wrap: wrap;
+}
+
+.recovery, .csv-status.err {
+  border: 1px solid var(--neg);
+}
+
+.recovery [role="alert"] {
+  color: var(--neg);
+  margin: 0 0 12px;
+}
+
+.csv-status.warning {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.csv-issues {
+  margin: 0;
+  width: 100%;
+  padding-left: 1.5em;
+  max-height: 9em;
+  overflow: auto;
+}
+
+.modal-dialog .btn, .recovery .btn {
+  white-space: normal;
+  height: auto;
+  min-height: 34px;
+}
+
+.modal-form .field, .field > input, .field > select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 640px) {
+  .account-switcher { width: 100%; }
+  .cal-grid, .cal-weekdays { gap: 2px; }
 }

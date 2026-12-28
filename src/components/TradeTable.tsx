@@ -2,7 +2,8 @@ import { ArrowUpDown, Search, Sparkles, Trash2 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { Lang, Trade } from '../types';
-import { fmtUsd } from './RiskDashboard';
+import { compareTrades } from '../utils/dates';
+import { fmtUsd } from '../utils/format';
 
 interface TradeTableProps {
   lang: Lang;
@@ -43,7 +44,7 @@ export function TradeTable({
       .sort((a, b) => {
         const cmp =
           sortBy === 'date'
-            ? a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || '')
+            ? compareTrades(a, b)
             : a.pnl - b.pnl;
         return sortDir === 'desc' ? -cmp : cmp;
       });
@@ -112,7 +113,7 @@ export function TradeTable({
           </select>
 
           {trades.length > 0 && (
-            <button type="button" className="btn btn-ghost danger-text" onClick={askClearAll}>
+            <button type="button" className="btn btn-ghost danger-text" onClick={askClearAll} aria-label={t(lang, 'clearTrades')}>
               <Trash2 size={14} />
               <span className="hide-sm">{t(lang, 'clearTrades')}</span>
             </button>

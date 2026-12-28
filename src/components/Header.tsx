@@ -63,6 +63,7 @@ export function Header({
               id="acct-select"
               className="select-control"
               value={activeAccountId}
+              title={accounts.find(a => a.id === activeAccountId)?.name}
               onChange={(e) => onSelectAccount(e.target.value)}
             >
               {accounts.map((a) => (
@@ -96,7 +97,7 @@ export function Header({
               <Upload size={14} />
               <span>{t(lang, 'importCsv')}</span>
             </button>
-            <button type="button" className="btn btn-secondary" onClick={onOpenBackup}>
+            <button type="button" className="btn btn-secondary" onClick={onOpenBackup} aria-label={t(lang, 'backupRestore')}>
               <Database size={14} />
               <span className="hide-sm">{t(lang, 'backupRestore')}</span>
             </button>

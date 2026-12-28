@@ -1,12 +1,14 @@
 import { FileSpreadsheet, Upload, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { t } from '../i18n';
 import type { Lang, Trade } from '../types';
+import { fmtUsd } from '../utils/format';
+import { useDialog } from './useDialog';
 import { parseBrokerCsv } from '../utils/csv';
 
 interface CsvImportModalProps {
   lang: Lang;
-  open: boolean;
+  existing: Trade[];
   accountId: string;
   onClose: () => void;
   onImport: (trades: Omit<Trade, 'id'>[]) => void;
@@ -14,42 +16,35 @@ interface CsvImportModalProps {
 
 export function CsvImportModal({
   lang,
-  open,
+  existing,
   accountId,
   onClose,
   onImport,
 }: CsvImportModalProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const dialogRef = useDialog();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [rawCsv, setRawCsv] = useState('');
 
-  useEffect(() => {
-    const dlg = dialogRef.current;
-    if (!dlg) return;
-    if (open && !dlg.open) {
-      setRawCsv('');
-      dlg.showModal();
-    } else if (!open && dlg.open) {
-      dlg.close();
-    }
-  }, [open]);
+  const [readError, setReadError] = useState(false);
+  const request = useRef(0);
+  const parsed = useMemo(() => rawCsv.trim() ? parseBrokerCsv(rawCsv, existing) : null, [rawCsv, existing]);
 
-  const parsed = useMemo(() => {
-    if (!rawCsv.trim()) return null;
-    return parseBrokerCsv(rawCsv);
-  }, [rawCsv]);
-
-  const handleFile = (file: File | undefined) => {
+  const handleFile = async (file: File | undefined) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setRawCsv(reader.result);
-    };
-    reader.readAsText(file);
+    const current = ++request.current;
+    setRawCsv('');
+    setReadError(false);
+    try {
+      const text = await file.text();
+      if (request.current === current) setRawCsv(text);
+    } catch {
+      if (request.current === current) setReadError(true);
+    }
   };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     handleFile(e.target.files?.[0]);
+    e.target.value = '';
   };
 
   const handleConfirmImport = () => {
@@ -65,8 +60,7 @@ export function CsvImportModal({
       className="modal-dialog modal-lg"
       closedby="any"
       onClose={(e) => {
-        e.currentTarget.returnValue = '';
-        onClose();
+        if (!e.currentTarget.open) onClose();
       }}
     >
       <div className="modal-head">
@@ -109,24 +103,38 @@ export function CsvImportModal({
         className="csv-textarea mono"
         rows={5}
         value={rawCsv}
-        onChange={(e) => setRawCsv(e.target.value)}
+        onChange={(e) => {
+          request.current++;
+          setReadError(false);
+          setRawCsv(e.target.value);
+        }}
         placeholder={t(lang, 'csvPastePlaceholder')}
         aria-label={t(lang, 'csvPastePlaceholder')}
       />
 
+      {readError && <div role="alert">{t(lang, 'readError')}</div>}
       {parsed && (
-        <div className="csv-preview mono">
-          {parsed.trades.length > 0 ? (
-            <div className="csv-status ok">
-              <span>
-                {t(lang, 'csvDetected')}: <strong>{parsed.format.toUpperCase()}</strong>
-              </span>
-              <span>
-                {t(lang, 'csvParsedCount')}: <strong>{parsed.trades.length}</strong>
-              </span>
+        <div className="csv-preview mono" aria-live="polite">
+          <div className="csv-status">
+            <span>{t(lang, 'csvDetected')} · <strong>{parsed.format.toUpperCase()}</strong></span>
+            <span>{t(lang, 'csvParsedCount')} · <strong>{parsed.trades.length}</strong></span>
+            <span>{t(lang, 'netPnl')} · <strong>{fmtUsd(parsed.trades.reduce((n, tr) => n + tr.pnl, 0))}</strong></span>
+          </div>
+          {!parsed.trades.length && <div className="csv-status err">{t(lang, 'csvError')}</div>}
+          {parsed.skipped.length > 0 && (
+            <div className="csv-status err" role="alert">
+              <strong>{t(lang, 'skipped')} · {parsed.skipped.length}</strong>
+              <ul className="csv-issues" tabIndex={0}>
+                {parsed.skipped.map(({ line, reason }) => (
+                  <li key={line}>{t(lang, 'line')} {line} · {t(lang, reason)}</li>
+                ))}
+              </ul>
             </div>
-          ) : (
-            <div className="csv-status err">{t(lang, 'csvError')}</div>
+          )}
+          {parsed.duplicates.length > 0 && (
+            <p className="csv-status warning">
+              {t(lang, 'duplicates')} · {t(lang, 'line')} {parsed.duplicates.join(', ')}
+            </p>
           )}
         </div>
       )}
