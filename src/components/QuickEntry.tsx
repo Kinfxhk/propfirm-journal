@@ -1,18 +1,20 @@
 import { PlusCircle } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { localDateTime } from '../utils/dates';
 import { t } from '../i18n';
 import type { Lang, Trade, TradeSide } from '../types';
 
 interface QuickEntryProps {
   lang: Lang;
+  today: string;
   accountId: string;
   onAddTrade: (trade: Omit<Trade, 'id'>) => void;
 }
 
 const COMMON_SYMBOLS = ['MNQ', 'NQ', 'MES', 'ES', 'MGC', 'GC', 'BTC', 'ETH', 'EURUSD'];
 
-export function QuickEntry({ lang, accountId, onAddTrade }: QuickEntryProps) {
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+export function QuickEntry({ lang, accountId, today, onAddTrade }: QuickEntryProps) {
+  const [date, setDate] = useState<string | null>(null);
   const [symbol, setSymbol] = useState('MNQ');
   const [side, setSide] = useState<TradeSide>('');
   const [pnl, setPnl] = useState('');
@@ -25,10 +27,12 @@ export function QuickEntry({ lang, accountId, onAddTrade }: QuickEntryProps) {
     if (!Number.isFinite(numPnl) || pnl.trim() === '') return;
 
     const numFees = fees.trim() ? Math.abs(Number(fees)) || 0 : 0;
+    const now = localDateTime();
+    if (!Number.isFinite(numFees)) return;
     onAddTrade({
       accountId,
-      date: date || new Date().toISOString().slice(0, 10),
-      time: new Date().toTimeString().slice(0, 5),
+      date: date ?? now.date,
+      time: now.time,
       symbol: symbol.trim().toUpperCase() || 'MNQ',
       side,
       qty: 1,
@@ -56,7 +60,8 @@ export function QuickEntry({ lang, accountId, onAddTrade }: QuickEntryProps) {
           <input
             id="qe-date"
             type="date"
-            value={date}
+            max="9999-12-31"
+            value={date ?? today}
             onChange={(e) => setDate(e.target.value)}
             required
           />

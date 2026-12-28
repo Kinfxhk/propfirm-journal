@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { t } from '../i18n';
 import type { Lang } from '../types';
 import type { RiskMetrics } from '../utils/metrics';
-import { fmtUsd } from './RiskDashboard';
+import { fmtUsd } from '../utils/format';
 
 interface ChartsProps {
   lang: Lang;
@@ -75,9 +75,8 @@ export function Charts({ lang, metrics }: ChartsProps) {
     const padX = 12;
     const padY = 16;
 
-    const values = pts.flatMap((p) => [p.balance, p.floor]);
-    const minV = Math.min(...values);
-    const maxV = Math.max(...values);
+    const minV = pts.reduce((min, p) => Math.min(min, p.balance, p.floor), Infinity);
+    const maxV = pts.reduce((max, p) => Math.max(max, p.balance, p.floor), -Infinity);
     const span = maxV - minV || 1;
 
     const toX = (i: number) => padX + (i / (pts.length - 1)) * (W - padX * 2);
@@ -144,7 +143,7 @@ export function Charts({ lang, metrics }: ChartsProps) {
                   <span className="cal-pnl mono">
                     {cell.pnl! >= 0 ? '+' : '-'}
                     {Math.abs(cell.pnl!) >= 1000
-                      ? `${(Math.abs(cell.pnl!) / 1000).toFixed(1)}k`
+                      ? `${(Math.abs(cell.pnl!) / 1000).toFixed(Math.abs(cell.pnl!) >= 10000 ? 0 : 1)}k`
                       : Math.round(Math.abs(cell.pnl!))}
                   </span>
                 )}

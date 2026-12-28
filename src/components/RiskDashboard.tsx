@@ -1,4 +1,5 @@
 import { AlertTriangle, CheckCircle2, ShieldAlert, Target, TrendingUp } from 'lucide-react';
+import { fmtUsd } from '../utils/format';
 import { t } from '../i18n';
 import type { Account, Lang } from '../types';
 import type { RiskMetrics } from '../utils/metrics';
@@ -9,21 +10,10 @@ interface RiskDashboardProps {
   metrics: RiskMetrics;
 }
 
-export function fmtUsd(n: number, signed = false): string {
-  const abs = Math.abs(n);
-  const formatted = abs.toLocaleString('en-US', {
-    minimumFractionDigits: abs % 1 === 0 ? 0 : 2,
-    maximumFractionDigits: 2,
-  });
-  if (n < 0) return `-$${formatted}`;
-  if (signed && n > 0) return `+$${formatted}`;
-  return `$${formatted}`;
-}
-
 export function RiskDashboard({ lang, account, metrics }: RiskDashboardProps) {
   const ddTone = metrics.ddBreached
     ? 'danger'
-    : metrics.ddBufferPct < 30
+    : metrics.historicalBreach || metrics.ddBufferPct < 30
       ? 'warn'
       : 'ok';
 
@@ -93,6 +83,12 @@ export function RiskDashboard({ lang, account, metrics }: RiskDashboardProps) {
               {t(lang, 'ddPeak')}: {fmtUsd(metrics.peakBalance)}
             </span>
           </div>
+          {metrics.projectedFloor !== null && (
+            <span className="metric-foot">{t(lang, 'projectedFloor')} {fmtUsd(metrics.projectedFloor)}</span>
+          )}
+          {metrics.historicalBreach && (
+            <strong className="danger-text">{t(lang, 'historicalBreach')}</strong>
+          )}
         </article>
 
         {/* 2. Consistency % */}
@@ -104,7 +100,7 @@ export function RiskDashboard({ lang, account, metrics }: RiskDashboardProps) {
             </span>
             {account.consThr > 0 ? (
               <span className={`status-badge badge-${consTone}`}>
-                {metrics.consistencyPass ? (
+                {metrics.netPnl <= 0 ? t(lang, 'notApplicable') : metrics.consistencyPass ? (
                   <>
                     <CheckCircle2 size={12} /> {t(lang, 'consPass')}
                   </>
@@ -119,7 +115,7 @@ export function RiskDashboard({ lang, account, metrics }: RiskDashboardProps) {
             )}
           </div>
           <div className="metric-main mono">
-            {account.consThr > 0
+            {account.consThr > 0 && metrics.netPnl > 0
               ? `${metrics.consistencyPct.toFixed(1)}%`
               : '—'}
           </div>
@@ -170,6 +166,7 @@ export function RiskDashboard({ lang, account, metrics }: RiskDashboardProps) {
               {t(lang, 'remaining')}: {fmtUsd(metrics.payoutRemaining)}
             </span>
           </div>
+          <span className="metric-foot">{t(lang, 'payoutNote')}</span>
         </article>
       </div>
     </section>

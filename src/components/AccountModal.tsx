@@ -1,13 +1,13 @@
 import { Trash2, X } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { FIRM_GROUPS, PROP_FIRM_PRESETS } from '../data/presets';
+import { useDialog } from './useDialog';
 import { t } from '../i18n';
 import type { Account, DrawdownType, Lang } from '../types';
 import { createAccountFromPreset } from '../utils/storage';
 
 interface AccountModalProps {
   lang: Lang;
-  open: boolean;
   mode: 'create' | 'edit';
   account: Account | null;
   canDelete: boolean;
@@ -18,7 +18,6 @@ interface AccountModalProps {
 
 export function AccountModal({
   lang,
-  open,
   mode,
   account,
   canDelete,
@@ -26,93 +25,18 @@ export function AccountModal({
   onSave,
   onDelete,
 }: AccountModalProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-
-  const [presetId, setPresetId] = useState('tradeify-50k');
-  const [name, setName] = useState('');
-  const [stage, setStage] = useState<'eval' | 'funded'>('eval');
-  const [startBalance, setStartBalance] = useState(50000);
-  const [ddType, setDdType] = useState<DrawdownType>('EOD');
-  const [ddLimit, setDdLimit] = useState(2000);
-  const [target, setTarget] = useState(3000);
-  const [payoutThreshold, setPayoutThreshold] = useState(3000);
-  const [consThr, setConsThr] = useState(35);
-
-  useEffect(() => {
-    const dlg = dialogRef.current;
-    if (!dlg) return;
-    if (open && !dlg.open) {
-      if (mode === 'edit' && account) {
-        setPresetId(account.planId || 'custom');
-        setName(account.name);
-        setStage(account.stage);
-        setStartBalance(account.startBalance);
-        setDdType(account.ddType);
-        setDdLimit(account.ddLimit);
-        setTarget(account.target);
-        setPayoutThreshold(account.payoutThreshold);
-        setConsThr(account.consThr);
-      } else {
-        const p = PROP_FIRM_PRESETS[0];
-        setPresetId(p.id);
-        setName(p.planName);
-        setStage('eval');
-        setStartBalance(p.size);
-        setDdType(p.ddType);
-        setDdLimit(p.ddLimit);
-        setTarget(p.target);
-        setPayoutThreshold(p.payoutThreshold);
-        setConsThr(p.consThr);
-      }
-      dlg.showModal();
-    } else if (!open && dlg.open) {
-      dlg.close();
-    }
-  }, [open, mode, account]);
+  const dialogRef = useDialog();
+  const [draft, setDraft] = useState(() => account ?? createAccountFromPreset('tradeify-50k'));
+  const { planId: presetId, name, stage, startBalance, ddType, ddLimit, target, payoutThreshold, consThr } = draft;
 
   const handlePresetChange = (id: string) => {
-    setPresetId(id);
-    const p = PROP_FIRM_PRESETS.find((x) => x.id === id);
-    if (!p) return;
-    setName(p.planName);
-    setStartBalance(p.size);
-    setDdType(p.ddType);
-    setDdLimit(p.ddLimit);
-    setTarget(p.target);
-    setPayoutThreshold(p.payoutThreshold);
-    setConsThr(p.consThr);
+    const preset = createAccountFromPreset(id);
+    setDraft({ ...preset, id: draft.id, createdAt: draft.createdAt, stage });
   };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const p = PROP_FIRM_PRESETS.find((x) => x.id === presetId);
-    if (mode === 'edit' && account) {
-      onSave({
-        ...account,
-        name: name.trim() || account.name,
-        firmId: p?.firmId || account.firmId,
-        planId: presetId,
-        stage,
-        startBalance: Number(startBalance) || 50000,
-        ddType,
-        ddLimit: Number(ddLimit) || 2000,
-        target: Number(target) || 3000,
-        payoutThreshold: Number(payoutThreshold) || 0,
-        consThr: Number(consThr) || 0,
-      });
-    } else {
-      const base = createAccountFromPreset(presetId, name);
-      onSave({
-        ...base,
-        stage,
-        startBalance: Number(startBalance) || base.startBalance,
-        ddType,
-        ddLimit: Number(ddLimit) || base.ddLimit,
-        target: Number(target) || base.target,
-        payoutThreshold: Number(payoutThreshold) || 0,
-        consThr: Number(consThr) || 0,
-      });
-    }
+    onSave({ ...draft, name: name.trim() || account?.name || draft.planId });
     onClose();
   };
 
@@ -123,8 +47,7 @@ export function AccountModal({
       className="modal-dialog modal-lg"
       closedby="any"
       onClose={(e) => {
-        e.currentTarget.returnValue = '';
-        onClose();
+        if (!e.currentTarget.open) onClose();
       }}
     >
       <div className="modal-head">
@@ -145,6 +68,9 @@ export function AccountModal({
               value={presetId}
               onChange={(e) => handlePresetChange(e.target.value)}
             >
+              {!PROP_FIRM_PRESETS.some(p => p.id === presetId) && (
+                <option value={presetId}>{presetId}</option>
+              )}
               {FIRM_GROUPS.map((firm) => (
                 <optgroup key={firm} label={firm}>
                   {PROP_FIRM_PRESETS.filter((p) => p.firmName === firm).map((p) => (
@@ -163,7 +89,7 @@ export function AccountModal({
               id="am-name"
               type="text"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               required
               autoFocus
             />
@@ -174,7 +100,7 @@ export function AccountModal({
             <select
               id="am-stage"
               value={stage}
-              onChange={(e) => setStage(e.target.value as 'eval' | 'funded')}
+              onChange={(e) => setDraft({ ...draft, stage: e.target.value as 'eval' | 'funded' })}
             >
               <option value="eval">{t(lang, 'stageEval')}</option>
               <option value="funded">{t(lang, 'stageFunded')}</option>
@@ -186,9 +112,11 @@ export function AccountModal({
             <input
               id="am-start"
               type="number"
+              step="any"
+              min="0.01"
               className="mono"
               value={startBalance}
-              onChange={(e) => setStartBalance(Number(e.target.value))}
+              onChange={(e) => setDraft({ ...draft, startBalance: Number(e.target.value) })}
               required
             />
           </div>
@@ -198,7 +126,7 @@ export function AccountModal({
             <select
               id="am-ddtype"
               value={ddType}
-              onChange={(e) => setDdType(e.target.value as DrawdownType)}
+              onChange={(e) => setDraft({ ...draft, ddType: e.target.value as DrawdownType })}
             >
               <option value="EOD">EOD (End of Day)</option>
               <option value="Trailing">Trailing (Intraday)</option>
@@ -210,9 +138,11 @@ export function AccountModal({
             <input
               id="am-ddlimit"
               type="number"
+              step="any"
+              min="0.01"
               className="mono"
               value={ddLimit}
-              onChange={(e) => setDdLimit(Number(e.target.value))}
+              onChange={(e) => setDraft({ ...draft, ddLimit: Number(e.target.value) })}
               required
             />
           </div>
@@ -222,9 +152,11 @@ export function AccountModal({
             <input
               id="am-target"
               type="number"
+              step="any"
+              min="0"
               className="mono"
               value={target}
-              onChange={(e) => setTarget(Number(e.target.value))}
+              onChange={(e) => setDraft({ ...draft, target: Number(e.target.value) })}
             />
           </div>
 
@@ -233,9 +165,11 @@ export function AccountModal({
             <input
               id="am-payout"
               type="number"
+              step="any"
+              min="0"
               className="mono"
               value={payoutThreshold}
-              onChange={(e) => setPayoutThreshold(Number(e.target.value))}
+              onChange={(e) => setDraft({ ...draft, payoutThreshold: Number(e.target.value) })}
             />
           </div>
 
@@ -244,11 +178,12 @@ export function AccountModal({
             <input
               id="am-cons"
               type="number"
+              step="any"
               className="mono"
               min="0"
               max="100"
               value={consThr}
-              onChange={(e) => setConsThr(Number(e.target.value))}
+              onChange={(e) => setDraft({ ...draft, consThr: Number(e.target.value) })}
             />
           </div>
         </div>
