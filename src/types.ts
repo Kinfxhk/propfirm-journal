@@ -40,7 +40,7 @@ export interface Trade {
   id: string;
   accountId: string;
   date: string; // YYYY-MM-DD
-  time?: string; // HH:mm
+  time?: string; // Local HH:mm, optionally with seconds, fraction and UTC offset
   symbol: string;
   side: TradeSide;
   qty: number;

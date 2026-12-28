@@ -57,3 +57,10 @@ test('intraday peak follows AM/PM, offsets and seconds instead of CSV order', ()
     assert.equal(computeMetrics(account, trades, '2026-12-21').ddFloor, 48600);
   }
 });
+
+test('manual dates and times come from the same local clock at midnight', async () => {
+  const { localDateTime } = await import('./dates.ts');
+  assert.deepEqual(localDateTime(new Date(2026, 11, 28, 0, 10, 5)), {
+    date: '2026-12-28', time: '00:10:05',
+  });
+});
