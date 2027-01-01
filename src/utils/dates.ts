@@ -69,11 +69,17 @@ export function parseTimestamp(value: string): Stamp | null {
   return { date: local.date, time: local.time + fraction + localOffset(instant) };
 }
 
-export function sortTime({ date, time }: Stamp) {
-  if (!time) return '';
+export function tradeTimeKeys({ date, time }: Stamp) {
+  if (!time) return { wall: '', instant: '' };
   const [, hour, minute, second = '00', fraction = '', , zone = ''] = clock.exec(time)!;
-  const instant = new Date(`${date}T${hour.padStart(2, '0')}:${minute}:${second}${zone.toUpperCase()}`);
-  return instant.toISOString().slice(0, 19) + fraction.slice(1).padEnd(9, '0');
+  // A spring gap can map two wall times to one instant. A fall fold does the reverse.
+  const wall = `${hour.padStart(2, '0')}:${minute}:${second}`;
+  const instant = new Date(`${date}T${wall}${zone.toUpperCase()}`);
+  return { wall, instant: instant.toISOString().slice(0, 19) + fraction.slice(1).padEnd(9, '0') };
+}
+
+export function sortTime(stamp: Stamp) {
+  return tradeTimeKeys(stamp).instant;
 }
 
 export function compareTrades(a: Stamp, b: Stamp) {

@@ -109,6 +109,36 @@ test('gross minus fees matches an equivalent net trade even for fractional cents
   assert.deepEqual(result.duplicates, [2]);
 });
 
+test('reimporting gross fills recognizes the old fee subtraction without rounding nearby net amounts', () => {
+  const csv = `Date,Symbol,Gross PnL,Fees
+2026-01-01,ES,0.3,0.2
+2026-01-01,NQ,0.3,0.201`;
+  const [es, nq] = parseBrokerCsv(csv).trades;
+  const existing = [{ ...es, pnl: 0.3 - 0.2 }, { ...nq, pnl: 0.3 - 0.201 }];
+  const result = parseBrokerCsv(csv, existing);
+  assert.deepEqual(result.duplicates, [2, 3]);
+  assert.deepEqual(result.trades.map(t => t.pnl), [0.1, 0.099]);
+  assert.deepEqual(parseBrokerCsv(csv, [{ ...es, pnl: 0.10000000000000002 }]).duplicates, []);
+});
+
+test('duplicate warnings keep local spring gap times and repeated offset hours distinct', (t) => {
+  const previous = process.env.TZ;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  });
+  process.env.TZ = 'America/New_York';
+  const result = parseBrokerCsv(`Date,Time,Symbol,PnL
+2026-03-08,02:30,ES,75
+2026-03-08,03:30,ES,75
+2026-03-08,2:30:00.000,ES,75
+2026-11-01,01:30-04:00,ES,75
+2026-11-01,01:30-05:00,ES,75
+2026-11-01,06:30Z,ES,75`);
+  assert.equal(result.trades.length, 6);
+  assert.deepEqual(result.duplicates, [4, 7]);
+});
+
 test('duplicate warnings compare times at the same precision and preserve distinct fills', () => {
   const result = parseBrokerCsv(`Date,Time,Symbol,PnL
 2026-01-01,09:30,ES,75

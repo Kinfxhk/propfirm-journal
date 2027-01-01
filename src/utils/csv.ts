@@ -1,5 +1,5 @@
 import type { Trade, TradeSide } from '../types.ts';
-import { compareTrades, parseTimestamp, sortTime } from './dates.ts';
+import { compareTrades, parseTimestamp, tradeTimeKeys } from './dates.ts';
 import { addMoney } from './money.ts';
 
 export type CsvFormat = 'tradovate' | 'projectx' | 'rithm' | 'vest' | 'generic';
@@ -92,8 +92,8 @@ export function detectCsvFormat(headers: string[]): CsvFormat {
   return 'generic';
 }
 
-function fingerprint(t: CsvTrade) {
-  return JSON.stringify([t.date, sortTime(t), t.symbol, t.side, t.qty, t.pnl, t.fees]);
+function fingerprint(t: CsvTrade, pnl = t.pnl) {
+  return JSON.stringify([t.date, tradeTimeKeys(t), t.symbol, t.side, t.qty, pnl, t.fees]);
 }
 
 export function parseBrokerCsv(raw: string, existing: CsvTrade[] = []): CsvParseResult {
@@ -131,9 +131,10 @@ export function parseBrokerCsv(raw: string, existing: CsvTrade[] = []): CsvParse
   const quantity = column('qty', 'size', 'quantity', 'contracts', 'amount');
   const side = column('side', 'bs', 'buysell', 'direction', 'type');
   const note = column('notes', 'note', 'comment', 'tags');
-  const seen = new Set(existing.map(fingerprint));
+  const saved = new Set(existing.map(t => fingerprint(t)));
+  const seen = new Set<string>();
 
-  function parseRow(cells: string[]): CsvTrade | Reason {
+  function parseRow(cells: string[]): { trade: CsvTrade; legacyPnl: number } | Reason {
     if (cells.length !== names.length) return 'rowWidth';
     const pnlColumn = net >= 0 ? net : gross >= 0 ? gross : plain;
     if (!cells[pnlColumn]) return 'missingPnl';
@@ -169,20 +170,25 @@ export function parseBrokerCsv(raw: string, existing: CsvTrade[] = []): CsvParse
     if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(rawQty) || !Number.isFinite(qty) || qty <= 0) return 'invalidQuantity';
     const direction = normalizeSide(cells[side]);
     if (direction === null) return 'invalidSide';
-    return {
+    const trade: CsvTrade = {
       ...stamp, symbol: cells[symbol].toUpperCase(), side: direction, qty, pnl, fees,
       notes: cells[note] ?? '', source: format === 'generic' ? 'csv' : format,
     };
+    // Old gross imports used floating subtraction. Match that exact result only in saved rows.
+    return { trade, legacyPnl: pnlColumn === gross ? value - fees : pnl };
   }
 
   for (const row of rows) {
-    const trade = row.error ?? parseRow(row.cells);
-    if (typeof trade === 'string') {
-      result.skipped.push({ line: row.line, reason: trade });
+    const parsed = row.error ?? parseRow(row.cells);
+    if (typeof parsed === 'string') {
+      result.skipped.push({ line: row.line, reason: parsed });
       continue;
     }
+    const { trade, legacyPnl } = parsed;
     const key = fingerprint(trade);
-    if (seen.has(key)) result.duplicates.push(row.line);
+    if (seen.has(key) || saved.has(key) || (legacyPnl !== trade.pnl && saved.has(fingerprint(trade, legacyPnl)))) {
+      result.duplicates.push(row.line);
+    }
     seen.add(key);
     result.trades.push(trade);
   }
