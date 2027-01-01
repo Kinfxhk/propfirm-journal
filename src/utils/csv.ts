@@ -93,7 +93,7 @@ export function detectCsvFormat(headers: string[]): CsvFormat {
 }
 
 function fingerprint(t: CsvTrade, pnl = t.pnl) {
-  return JSON.stringify([t.date, tradeTimeKeys(t), t.symbol, t.side, t.qty, pnl, t.fees]);
+  return JSON.stringify([tradeTimeKeys(t), t.symbol, t.side, t.qty, pnl, t.fees]);
 }
 
 export function parseBrokerCsv(raw: string, existing: CsvTrade[] = []): CsvParseResult {

@@ -71,14 +71,16 @@ export function parseTimestamp(value: string): Stamp | null {
 }
 
 export function tradeTimeKeys({ date, time }: Stamp) {
-  if (!time) return { wall: '', instant: '' };
+  if (!time) return { date, wall: '', instant: '' };
   const [, hour, minute, second = '00', fraction = '', , zone = ''] = clock.exec(time)!;
   const wall = `${hour.padStart(2, '0')}:${minute}:${second}`;
   const instant = new Date(`${date}T${wall}${zone.toUpperCase()}`);
-  // Compare zoned instants on the same local clock, even if saved in a different zone.
+  // Convert the date and clock together when a zone change crosses midnight.
   // Keep unzoned input verbatim across spring gaps and the instant across fall folds.
+  const local = zone ? localDateTime(instant) : { date, time: wall };
   return {
-    wall: zone ? localClock(instant) : wall,
+    date: local.date,
+    wall: local.time,
     instant: instant.toISOString().slice(0, 19) + fraction.slice(1).padEnd(9, '0'),
   };
 }

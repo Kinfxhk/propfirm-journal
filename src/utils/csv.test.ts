@@ -127,14 +127,15 @@ test('duplicate warnings recognize a saved instant after a change of time zone',
     if (previous === undefined) delete process.env.TZ;
     else process.env.TZ = previous;
   });
-  const csv = 'Date,Time,Symbol,PnL\n2026-01-05,10:30:00.123456789Z,ES,75';
+  const csv = 'Date,Time,Symbol,PnL\n2026-01-05,10:30:00.123456789Z,ES,75\n2026-01-05,20:30Z,ES,75';
   process.env.TZ = 'Asia/Hong_Kong';
   const saved = parseBrokerCsv(csv).trades;
   process.env.TZ = 'UTC';
   const result = parseBrokerCsv(csv + '\n2026-01-05,10:30:00.123456788Z,ES,75', saved);
   assert.notEqual(saved[0].time, result.trades[0].time);
-  assert.deepEqual(result.duplicates, [2]);
-  assert.deepEqual(parseBrokerCsv(csv.replace('Z', ''), saved).duplicates, [2]);
+  assert.notEqual(saved[1].date, result.trades[1].date);
+  assert.deepEqual(result.duplicates, [2, 3]);
+  assert.deepEqual(parseBrokerCsv(csv.replaceAll('Z', ''), saved).duplicates, [2, 3]);
 });
 
 test('duplicate warnings keep local spring gap times and repeated offset hours distinct', (t) => {
@@ -161,8 +162,9 @@ test('duplicate warnings compare times at the same precision and preserve distin
 2026-01-01,09:30:00,ES,75
 2026-01-01,09:30:00.000,ES,75
 2026-01-01,09:30:00.000000001,ES,75
-2026-01-01,,ES,75`);
-  assert.equal(result.trades.length, 5);
+2026-01-01,,ES,75
+2026-01-02,,ES,75`);
+  assert.equal(result.trades.length, 6);
   assert.deepEqual(result.duplicates, [3, 4]);
 });
 
