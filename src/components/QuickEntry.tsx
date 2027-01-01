@@ -1,6 +1,6 @@
 import { PlusCircle } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { localDateTime } from '../utils/dates';
+import { manualDateTime } from '../utils/dates';
 import { t } from '../i18n';
 import type { Lang, Trade, TradeSide } from '../types';
 
@@ -27,12 +27,10 @@ export function QuickEntry({ lang, accountId, today, onAddTrade }: QuickEntryPro
     if (!Number.isFinite(numPnl) || pnl.trim() === '') return;
 
     const numFees = fees.trim() ? Math.abs(Number(fees)) || 0 : 0;
-    const now = localDateTime();
     if (!Number.isFinite(numFees)) return;
     onAddTrade({
       accountId,
-      date: date ?? now.date,
-      time: now.time,
+      ...manualDateTime(date),
       symbol: symbol.trim().toUpperCase() || 'MNQ',
       side,
       qty: 1,

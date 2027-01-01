@@ -4,6 +4,7 @@ import { t, type I18nKey } from '../i18n';
 import type { JournalState, Lang } from '../types';
 import { downloadBackup } from '../utils/download';
 import { fmtUsd } from '../utils/format';
+import { totalPnl } from '../utils/money';
 import { parseBackup } from '../utils/storage';
 import { useDialog } from './useDialog';
 
@@ -82,7 +83,7 @@ export function BackupModal({ lang, state, onClose, onRestore }: BackupModalProp
             <strong>JSON {preview.format === 'legacy' ? t(lang, 'legacy') : preview.format}</strong>
             <span>{t(lang, 'account')} · {preview.state.accounts.length}</span>
             <span>{t(lang, 'tradesCount')} · {preview.state.trades.length}</span>
-            <span>{t(lang, 'netPnl')} · {fmtUsd(preview.state.trades.reduce((n, tr) => n + tr.pnl, 0))}</span>
+            <span>{t(lang, 'netPnl')} · {fmtUsd(totalPnl(preview.state.trades))}</span>
           </div>
           {preview.format !== 'v2' && <p className="modal-desc">{t(lang, 'legacyNote')}</p>}
           <p>{t(lang, 'confirmRestore')}</p>

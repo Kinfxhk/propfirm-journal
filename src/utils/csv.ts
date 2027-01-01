@@ -1,5 +1,6 @@
 import type { Trade, TradeSide } from '../types.ts';
-import { compareTrades, parseTimestamp } from './dates.ts';
+import { compareTrades, parseTimestamp, sortTime } from './dates.ts';
+import { addMoney } from './money.ts';
 
 export type CsvFormat = 'tradovate' | 'projectx' | 'rithm' | 'vest' | 'generic';
 type CsvTrade = Omit<Trade, 'id' | 'accountId'>;
@@ -92,7 +93,7 @@ export function detectCsvFormat(headers: string[]): CsvFormat {
 }
 
 function fingerprint(t: CsvTrade) {
-  return JSON.stringify([t.date, t.time, t.symbol, t.side, t.qty, t.pnl, t.fees]);
+  return JSON.stringify([t.date, sortTime(t), t.symbol, t.side, t.qty, t.pnl, t.fees]);
 }
 
 export function parseBrokerCsv(raw: string, existing: CsvTrade[] = []): CsvParseResult {
@@ -144,7 +145,7 @@ export function parseBrokerCsv(raw: string, existing: CsvTrade[] = []): CsvParse
     if (value === null || commission === null) return 'invalidAmount';
     const fees = Math.abs(commission);
     if (pnlColumn === plain && fees > 0) return 'ambiguousFees';
-    const pnl = pnlColumn === gross ? value - fees : value;
+    const pnl = pnlColumn === gross ? addMoney(value, -fees) : value;
     if (!Number.isFinite(pnl)) return 'invalidAmount';
 
     let stamp;

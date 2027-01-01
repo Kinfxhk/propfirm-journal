@@ -3,6 +3,7 @@ import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { t } from '../i18n';
 import type { Lang, Trade } from '../types';
 import { fmtUsd } from '../utils/format';
+import { totalPnl } from '../utils/money';
 import { useDialog } from './useDialog';
 import { parseBrokerCsv } from '../utils/csv';
 
@@ -118,7 +119,7 @@ export function CsvImportModal({
           <div className="csv-status">
             <span>{t(lang, 'csvDetected')} · <strong>{parsed.format.toUpperCase()}</strong></span>
             <span>{t(lang, 'csvParsedCount')} · <strong>{parsed.trades.length}</strong></span>
-            <span>{t(lang, 'netPnl')} · <strong>{fmtUsd(parsed.trades.reduce((n, tr) => n + tr.pnl, 0))}</strong></span>
+            <span>{t(lang, 'netPnl')} · <strong>{fmtUsd(totalPnl(parsed.trades))}</strong></span>
           </div>
           {!parsed.trades.length && <div className="csv-status err">{t(lang, 'csvError')}</div>}
           {parsed.skipped.length > 0 && (

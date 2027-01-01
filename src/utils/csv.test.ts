@@ -99,3 +99,31 @@ test('duplicate warnings cover this paste and existing trades without dropping f
   assert.deepEqual(result.duplicates, [3]);
   assert.deepEqual(parseBrokerCsv(text, [result.trades[0]]).duplicates, [2, 3]);
 });
+
+test('gross minus fees matches an equivalent net trade even for fractional cents', () => {
+  const existing = parseBrokerCsv('Date,Symbol,Net PnL,Fees\n2026-01-01,ES,0.1,0.2').trades;
+  const result = parseBrokerCsv(`Date,Symbol,Gross PnL,Fees
+2026-01-01,ES,0.3,0.2
+2026-01-01,ES,0.3,0.201`, existing);
+  assert.deepEqual(result.trades.map(t => t.pnl), [0.1, 0.099]);
+  assert.deepEqual(result.duplicates, [2]);
+});
+
+test('duplicate warnings compare times at the same precision and preserve distinct fills', () => {
+  const result = parseBrokerCsv(`Date,Time,Symbol,PnL
+2026-01-01,09:30,ES,75
+2026-01-01,09:30:00,ES,75
+2026-01-01,09:30:00.000,ES,75
+2026-01-01,09:30:00.000000001,ES,75
+2026-01-01,,ES,75`);
+  assert.equal(result.trades.length, 5);
+  assert.deepEqual(result.duplicates, [3, 4]);
+});
+
+test('local conversion cannot import a date outside the four-digit journal format', () => {
+  const result = parseBrokerCsv(`Date,Symbol,PnL
+9999-12-31T23:59:59-23:59,ES,10
+9999-12-31,ES,20`);
+  assert.deepEqual(result.skipped, [{ line: 2, reason: 'invalidDate' }]);
+  assert.deepEqual(result.trades.map(t => t.pnl), [20]);
+});

@@ -1,5 +1,6 @@
 import type { Account, Trade } from '../types.ts';
 import { compareTrades, localDateTime } from './dates.ts';
+import { addMoney, moneyPercent } from './money.ts';
 
 export interface EquityPoint {
   index: number;
@@ -50,6 +51,7 @@ export interface RiskMetrics {
 export function computeMetrics(account: Account, trades: Trade[], today = localDateTime().date): RiskMetrics {
   const sorted = [...trades].sort(compareTrades);
   const dailyPnl: Record<string, { pnl: number; count: number }> = {};
+  let netPnl = 0;
   let running = account.startBalance;
   let peak = account.startBalance;
   let historicalBreach = false;
@@ -59,7 +61,7 @@ export function computeMetrics(account: Account, trades: Trade[], today = localD
   let grossWins = 0;
   let grossLosses = 0;
 
-  const lockCap = account.startBalance + (account.lockOffset || 0);
+  const lockCap = addMoney(account.startBalance, account.lockOffset || 0);
 
   const equityCurve: EquityPoint[] = [
     {
@@ -67,13 +69,14 @@ export function computeMetrics(account: Account, trades: Trade[], today = localD
       label: 'Start',
       balance: account.startBalance,
       pnl: 0,
-      floor: account.startBalance - account.ddLimit,
+      floor: addMoney(account.startBalance, -account.ddLimit),
     },
   ];
 
-  const floorAt = (high: number) => Math.min(lockCap, high - account.ddLimit);
+  const floorAt = (high: number) => Math.min(lockCap, addMoney(high, -account.ddLimit));
   sorted.forEach((tr, idx) => {
-    running += tr.pnl;
+    netPnl = addMoney(netPnl, tr.pnl);
+    running = addMoney(account.startBalance, netPnl);
     // Raise the EOD floor on the final recorded trade of a completed local day.
     const closed = tr.date < today && tr.date !== sorted[idx + 1]?.date;
     if (account.ddType === 'Trailing' || closed) peak = Math.max(peak, running);
@@ -81,15 +84,15 @@ export function computeMetrics(account: Account, trades: Trade[], today = localD
     if (running <= floor) historicalBreach = true;
 
     if (!dailyPnl[tr.date]) dailyPnl[tr.date] = { pnl: 0, count: 0 };
-    dailyPnl[tr.date].pnl += tr.pnl;
+    dailyPnl[tr.date].pnl = addMoney(dailyPnl[tr.date].pnl, tr.pnl);
     dailyPnl[tr.date].count += 1;
 
     if (tr.pnl > 0) {
       wins++;
-      grossWins += tr.pnl;
+      grossWins = addMoney(grossWins, tr.pnl);
     } else if (tr.pnl < 0) {
       losses++;
-      grossLosses += Math.abs(tr.pnl);
+      grossLosses = addMoney(grossLosses, -tr.pnl);
     } else {
       breakeven++;
     }
@@ -106,14 +109,12 @@ export function computeMetrics(account: Account, trades: Trade[], today = localD
   const ddFloor = equityCurve.at(-1)!.floor;
   const projectedFloor = account.ddType === 'EOD' && sorted.at(-1)?.date === today
     ? floorAt(Math.max(peak, running)) : null;
-  const distanceToDrawdown = running - ddFloor;
+  const distanceToDrawdown = addMoney(running, -ddFloor);
   const ddBufferPct =
     account.ddLimit > 0
-      ? Math.max(0, Math.min(100, (distanceToDrawdown / account.ddLimit) * 100))
+      ? Math.max(0, Math.min(100, moneyPercent(distanceToDrawdown, account.ddLimit)))
       : 100;
   const ddBreached = distanceToDrawdown <= 0;
-
-  const netPnl = running - account.startBalance;
 
   // Consistency % = largest winning day / total net profit (when netPnl > 0)
   let largestWinningDay = 0;
@@ -125,15 +126,15 @@ export function computeMetrics(account: Account, trades: Trade[], today = localD
     }
   }
   const consistencyPct =
-    netPnl > 0 && largestWinningDay > 0 ? (largestWinningDay / netPnl) * 100 : 0;
+    netPnl > 0 && largestWinningDay > 0 ? moneyPercent(largestWinningDay, netPnl) : 0;
   const consistencyPass =
     account.consThr > 0 && netPnl > 0 && consistencyPct <= account.consThr;
 
   // Payout threshold progress
   const payoutTarget = account.payoutThreshold > 0 ? account.payoutThreshold : account.target;
   const payoutProgressPct =
-    payoutTarget > 0 ? Math.max(0, Math.min(100, (netPnl / payoutTarget) * 100)) : 0;
-  const payoutRemaining = Math.max(0, payoutTarget - netPnl);
+    payoutTarget > 0 ? Math.max(0, Math.min(100, moneyPercent(netPnl, payoutTarget))) : 0;
+  const payoutRemaining = Math.max(0, addMoney(payoutTarget, -netPnl));
 
   const decisive = wins + losses;
   const winRate = decisive > 0 ? (wins / decisive) * 100 : 0;

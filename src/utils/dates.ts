@@ -9,6 +9,19 @@ export function localDateTime(now = new Date()) {
   };
 }
 
+function localOffset(instant: Date) {
+  const offset = -instant.getTimezoneOffset();
+  const abs = Math.abs(offset);
+  return (offset < 0 ? '-' : '+') + pad(Math.floor(abs / 60)) + ':' + pad(abs % 60);
+}
+
+export function manualDateTime(date: string | null, now = new Date()) {
+  const local = localDateTime(now);
+  // Only a trade recorded today has a known instant in a repeated DST hour.
+  if (date !== null && date !== local.date) return { date, time: local.time };
+  return { date: local.date, time: local.time + localOffset(now) };
+}
+
 export function validDate(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const day = new Date(value + 'T00:00:00Z');
@@ -52,13 +65,11 @@ export function parseTimestamp(value: string): Stamp | null {
   const instant = new Date(date + 'T' + time + zone.toUpperCase());
   if (!Number.isFinite(instant.valueOf())) return null;
   const local = localDateTime(instant);
-  const offset = -instant.getTimezoneOffset();
-  const abs = Math.abs(offset);
-  const suffix = (offset < 0 ? '-' : '+') + pad(Math.floor(abs / 60)) + ':' + pad(abs % 60);
-  return { date: local.date, time: local.time + fraction + suffix };
+  if (!validDate(local.date)) return null;
+  return { date: local.date, time: local.time + fraction + localOffset(instant) };
 }
 
-function sortTime({ date, time }: Stamp) {
+export function sortTime({ date, time }: Stamp) {
   if (!time) return '';
   const [, hour, minute, second = '00', fraction = '', , zone = ''] = clock.exec(time)!;
   const instant = new Date(`${date}T${hour.padStart(2, '0')}:${minute}:${second}${zone.toUpperCase()}`);
