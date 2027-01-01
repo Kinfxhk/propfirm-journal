@@ -121,6 +121,22 @@ test('reimporting gross fills recognizes the old fee subtraction without roundin
   assert.deepEqual(parseBrokerCsv(csv, [{ ...es, pnl: 0.10000000000000002 }]).duplicates, []);
 });
 
+test('duplicate warnings recognize a saved instant after a change of time zone', (t) => {
+  const previous = process.env.TZ;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  });
+  const csv = 'Date,Time,Symbol,PnL\n2026-01-05,10:30:00.123456789Z,ES,75';
+  process.env.TZ = 'Asia/Hong_Kong';
+  const saved = parseBrokerCsv(csv).trades;
+  process.env.TZ = 'UTC';
+  const result = parseBrokerCsv(csv + '\n2026-01-05,10:30:00.123456788Z,ES,75', saved);
+  assert.notEqual(saved[0].time, result.trades[0].time);
+  assert.deepEqual(result.duplicates, [2]);
+  assert.deepEqual(parseBrokerCsv(csv.replace('Z', ''), saved).duplicates, [2]);
+});
+
 test('duplicate warnings keep local spring gap times and repeated offset hours distinct', (t) => {
   const previous = process.env.TZ;
   t.after(() => {

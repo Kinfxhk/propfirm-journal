@@ -1,11 +1,12 @@
 import type { Trade } from '../types.ts';
 
 const pad = (value: number) => String(value).padStart(2, '0');
+const localClock = (instant: Date) => instant.toTimeString().slice(0, 8);
 
 export function localDateTime(now = new Date()) {
   return {
     date: `${String(now.getFullYear()).padStart(4, '0')}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
-    time: now.toTimeString().slice(0, 8),
+    time: localClock(now),
   };
 }
 
@@ -72,10 +73,14 @@ export function parseTimestamp(value: string): Stamp | null {
 export function tradeTimeKeys({ date, time }: Stamp) {
   if (!time) return { wall: '', instant: '' };
   const [, hour, minute, second = '00', fraction = '', , zone = ''] = clock.exec(time)!;
-  // A spring gap can map two wall times to one instant. A fall fold does the reverse.
   const wall = `${hour.padStart(2, '0')}:${minute}:${second}`;
   const instant = new Date(`${date}T${wall}${zone.toUpperCase()}`);
-  return { wall, instant: instant.toISOString().slice(0, 19) + fraction.slice(1).padEnd(9, '0') };
+  // Compare zoned instants on the same local clock, even if saved in a different zone.
+  // Keep unzoned input verbatim across spring gaps and the instant across fall folds.
+  return {
+    wall: zone ? localClock(instant) : wall,
+    instant: instant.toISOString().slice(0, 19) + fraction.slice(1).padEnd(9, '0'),
+  };
 }
 
 export function sortTime(stamp: Stamp) {
