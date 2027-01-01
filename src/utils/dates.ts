@@ -1,12 +1,26 @@
 import type { Trade } from '../types.ts';
 
 const pad = (value: number) => String(value).padStart(2, '0');
+const localClock = (instant: Date) => instant.toTimeString().slice(0, 8);
 
 export function localDateTime(now = new Date()) {
   return {
     date: `${String(now.getFullYear()).padStart(4, '0')}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
-    time: now.toTimeString().slice(0, 8),
+    time: localClock(now),
   };
+}
+
+function localOffset(instant: Date) {
+  const offset = -instant.getTimezoneOffset();
+  const abs = Math.abs(offset);
+  return (offset < 0 ? '-' : '+') + pad(Math.floor(abs / 60)) + ':' + pad(abs % 60);
+}
+
+export function manualDateTime(date: string | null, now = new Date()) {
+  const local = localDateTime(now);
+  // Only a trade recorded today has a known instant in a repeated DST hour.
+  if (date !== null && date !== local.date) return { date, time: local.time };
+  return { date: local.date, time: local.time + localOffset(now) };
 }
 
 export function validDate(value: unknown): value is string {
@@ -52,17 +66,27 @@ export function parseTimestamp(value: string): Stamp | null {
   const instant = new Date(date + 'T' + time + zone.toUpperCase());
   if (!Number.isFinite(instant.valueOf())) return null;
   const local = localDateTime(instant);
-  const offset = -instant.getTimezoneOffset();
-  const abs = Math.abs(offset);
-  const suffix = (offset < 0 ? '-' : '+') + pad(Math.floor(abs / 60)) + ':' + pad(abs % 60);
-  return { date: local.date, time: local.time + fraction + suffix };
+  if (!validDate(local.date)) return null;
+  return { date: local.date, time: local.time + fraction + localOffset(instant) };
 }
 
-function sortTime({ date, time }: Stamp) {
-  if (!time) return '';
+export function tradeTimeKeys({ date, time }: Stamp) {
+  if (!time) return { date, wall: '', instant: '' };
   const [, hour, minute, second = '00', fraction = '', , zone = ''] = clock.exec(time)!;
-  const instant = new Date(`${date}T${hour.padStart(2, '0')}:${minute}:${second}${zone.toUpperCase()}`);
-  return instant.toISOString().slice(0, 19) + fraction.slice(1).padEnd(9, '0');
+  const wall = `${hour.padStart(2, '0')}:${minute}:${second}`;
+  const instant = new Date(`${date}T${wall}${zone.toUpperCase()}`);
+  // Convert the date and clock together when a zone change crosses midnight.
+  // Keep unzoned input verbatim across spring gaps and the instant across fall folds.
+  const local = zone ? localDateTime(instant) : { date, time: wall };
+  return {
+    date: local.date,
+    wall: local.time,
+    instant: instant.toISOString().slice(0, 19) + fraction.slice(1).padEnd(9, '0'),
+  };
+}
+
+export function sortTime(stamp: Stamp) {
+  return tradeTimeKeys(stamp).instant;
 }
 
 export function compareTrades(a: Stamp, b: Stamp) {
